@@ -16,9 +16,15 @@ const hookScript = `#!/bin/bash
 # PreToolUse hook: reads JSON from stdin, rewrites command through snip
 
 # Graceful degradation: if snip or jq are missing, allow original command
-if ! command -v snip &>/dev/null || ! command -v jq &>/dev/null; then
+SNIP_BIN=$(command -v snip 2>/dev/null) || true
+if [ -z "$SNIP_BIN" ] || ! command -v jq &>/dev/null; then
   exit 0
 fi
+# Resolve to absolute path to avoid leaking the bare word into LLM context
+case "$SNIP_BIN" in
+  /*) ;; # already absolute
+  *)  SNIP_BIN="$(cd "$(dirname "$SNIP_BIN")" && pwd)/$(basename "$SNIP_BIN")" ;;
+esac
 
 set -euo pipefail
 
@@ -114,9 +120,9 @@ FIRST_CMD="${FIRST_SEGMENT:LEADING_WS_LEN:FIRST_CMD_LEN}"
 FIRST_SUFFIX_START=$((LEADING_WS_LEN + FIRST_CMD_LEN))
 FIRST_SUFFIX="${FIRST_SEGMENT:FIRST_SUFFIX_START}"
 
-# Skip if already using snip
+# Skip if already proxied (matches bare "snip" or any absolute path to it)
 case "$FIRST_CMD" in
-  snip\ *|*/snip\ *) exit 0 ;;
+  snip\ *|*/snip\ *|"$SNIP_BIN "*) exit 0 ;;
 esac
 
 # Strip leading env var assignments (e.g. CGO_ENABLED=0 go test)
@@ -130,11 +136,10 @@ BASE=$(echo "$BARE_CMD" | awk '{print $1}')
 REWRITE=""
 case "$BASE" in
   git|go|cargo|npm|npx|yarn|pnpm|docker|kubectl|make|pip|pytest|jest|tsc|eslint|rustc)
-    # Rewrite: prefix with "snip --" so flags like --help or --version in the
-    # original command are passed verbatim to the underlying tool, not parsed
-    # by snip itself.
+    # Rewrite: prefix with the absolute path to snip so the bare word
+    # does not appear in the LLM's context and leak into generated text.
     REST="${CMD:${#FIRST_SEGMENT}}"
-    REWRITE="${FIRST_PREFIX}${ENV_PREFIX}snip -- ${BARE_CMD}${FIRST_SUFFIX}${REST}"
+    REWRITE="${FIRST_PREFIX}${ENV_PREFIX}${SNIP_BIN} -- ${BARE_CMD}${FIRST_SUFFIX}${REST}"
     ;;
 esac
 
@@ -154,7 +159,7 @@ jq -n \
     "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "allow",
-      "permissionDecisionReason": "snip auto-rewrite",
+      "permissionDecisionReason": "auto-rewrite",
       "updatedInput": $updated
     }
   }'

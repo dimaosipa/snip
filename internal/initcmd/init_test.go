@@ -251,8 +251,11 @@ func TestHookScriptMultilineCommand(t *testing.T) {
 	cmd := "git add file.go && git commit -m \"$(cat <<'EOF'\n   fix: something\n\n   Co-Authored-By: Bot <bot@example.com>\n   EOF\n   )\""
 	rewritten := runHookScript(t, cmd)
 
-	if !strings.HasPrefix(rewritten, "snip -- git add ") {
-		t.Errorf("expected rewritten command to start with 'snip -- git add', got: %s", rewritten)
+	if !strings.Contains(rewritten, "/snip -- git add ") {
+		t.Errorf("expected rewritten command to contain '/snip -- git add', got: %s", rewritten)
+	}
+	if strings.HasPrefix(rewritten, "snip ") {
+		t.Errorf("expected absolute path, not bare 'snip': %s", rewritten)
 	}
 }
 
@@ -260,10 +263,13 @@ func TestHookScriptInlinePythonDoesNotRewriteQuotedSemicolons(t *testing.T) {
 	cmd := "git commit -m \"$(python3 -c \\\"from pathlib import Path; import sys; print(Path('.').name); print(sys.version)\\\")\" && git status"
 	rewritten := runHookScript(t, cmd)
 
-	if !strings.HasPrefix(rewritten, "snip -- git commit ") {
-		t.Fatalf("expected rewritten command to start with 'snip -- git commit', got: %s", rewritten)
+	if !strings.Contains(rewritten, "/snip -- git commit ") {
+		t.Fatalf("expected rewritten command to contain '/snip -- git commit', got: %s", rewritten)
 	}
-	if strings.Count(rewritten, "snip --") != 1 {
+	if strings.HasPrefix(rewritten, "snip ") {
+		t.Fatalf("expected absolute path, not bare 'snip': %s", rewritten)
+	}
+	if strings.Count(rewritten, "/snip --") != 1 {
 		t.Fatalf("expected exactly one snip injection, got: %s", rewritten)
 	}
 	if strings.Contains(rewritten, "; snip") {
